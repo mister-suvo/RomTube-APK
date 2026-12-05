@@ -29,7 +29,7 @@ def start_server(data_dir):
         dst = os.path.join(data_dir, fname)
         if os.path.exists(src):
             if fname == "index.html" or not os.path.exists(dst):
-                shutil.copy2(src, dst)
+                shutil.copyfile(src, dst)
 
     os.chdir(data_dir)
 
