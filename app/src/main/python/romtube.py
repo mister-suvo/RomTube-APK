@@ -499,15 +499,38 @@ def extract_media(video_id: str, force_refresh: bool = False):
         return cached["data"]
 
     url = f"https://www.youtube.com/watch?v={video_id}"
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "extractor_args": {"youtube": {"player_client": ["android", "web", "web_safari"]}},
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        formats = info.get("formats", [])
+    client_attempts = [
+        {"youtube": {"player_client": ["android", "ios", "web_safari"]}},
+        {"youtube": {"player_client": ["android_vr", "tv", "mweb"]}},
+        None,
+    ]
+    info = None
+    formats = []
+    last_err = None
+    for ext_args in client_attempts:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "socket_timeout": 15,
+            "retries": 2,
+        }
+        if ext_args:
+            ydl_opts["extractor_args"] = ext_args
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                cand = ydl.extract_info(url, download=False)
+                cand_formats = cand.get("formats", []) if isinstance(cand, dict) else []
+                if cand_formats:
+                    info = cand
+                    formats = cand_formats
+                    break
+        except Exception as e:
+            last_err = e
+            continue
+    if not info or not formats:
+        raise last_err or RuntimeError("No playable formats returned by yt-dlp")
+    if info:
 
         combined_url = None
         combined_ext = "mp4"

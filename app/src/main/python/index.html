@@ -3599,9 +3599,19 @@ html, body {
       }
     }
 
+    let activePlayController = null;
+    let activePlaySeq = 0;
+
     async function playVideo(id, resumeOpts = null) {
+      const mySeq = ++activePlaySeq;
+      if (activePlayController) {
+        try { activePlayController.abort(); } catch (e) {}
+      }
+      activePlayController = new AbortController();
+      const signal = activePlayController.signal;
+
       if (!resumeOpts) {
-        unlockAudioElement();
+        try { unlockAudioElement(); } catch (e) {}
       }
       undockMiniPlayer();
       const skeleton = document.getElementById("playerSkeleton");
@@ -3610,15 +3620,38 @@ html, body {
       if (!resumeOpts) {
         vPlayer.pause();
         aPlayer.pause();
+        vPlayer.onloadedmetadata = null;
+        aPlayer.onloadedmetadata = null;
+        vPlayer.removeAttribute("src");
+        aPlayer.removeAttribute("src");
+        try { vPlayer.load(); } catch (e) {}
+        try { aPlayer.load(); } catch (e) {}
         playerBox.style.display = "none";
       }
+      document.getElementById("status").textContent = "";
       skeleton.style.display = "block";
       window.scrollTo({ top: 0, behavior: "smooth" });
 
       try {
-        const res = await fetch(`/api/stream/${id}`);
-        if (!res.ok) throw new Error("Failed");
+        let res = null;
+        let lastErrText = "";
+        for (let attempt = 0; attempt < 2; attempt++) {
+          res = await fetch(`/api/stream/${id}`, { signal });
+          if (res.ok) break;
+          try {
+            const errJson = await res.json();
+            lastErrText = errJson.detail || `HTTP ${res.status}`;
+          } catch (_) {
+            lastErrText = `HTTP ${res.status}`;
+          }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+        if (mySeq !== activePlaySeq) return;
+        if (!res || !res.ok) throw new Error(lastErrText || "Stream request failed");
         currentData = await res.json();
+        if (mySeq !== activePlaySeq) return;
 
         const qualities = currentData.video_qualities || [];
         const tracks = currentData.audio_tracks || [];
@@ -3697,10 +3730,13 @@ html, body {
 
         const seekTo = resumeOpts && resumeOpts.time ? Number(resumeOpts.time) : 0;
         saveActivePlayerState(true);
+        if (mySeq !== activePlaySeq) return;
         startPlayback(seekTo, true, false);
       } catch (err) {
+        if ((err && err.name === "AbortError") || mySeq !== activePlaySeq) return;
         skeleton.style.display = "none";
-        document.getElementById("status").textContent = "Unable to play video.";
+        const msg = err && err.message ? err.message : "Unknown error";
+        document.getElementById("status").textContent = `Unable to play video (${msg.slice(0, 120)}).`;
       }
     }
 
