@@ -24,7 +24,7 @@ def start_server(data_dir):
     src_dir = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(data_dir, exist_ok=True)
 
-    for fname in ["index.html", "library.json", "subscriptions.json"]:
+    for fname in ["index.html"]:
         src = os.path.join(src_dir, fname)
         dst = os.path.join(data_dir, fname)
         if os.path.exists(src):
