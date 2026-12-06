@@ -1246,7 +1246,108 @@
       display: grid;
       place-items: center;
     }
-  </style>
+  
+/* ROMTUBE_PIP_PTR_CSS */
+html, body {
+  overscroll-behavior-y: contain;
+}
+#playerBox.dragging-down {
+  transition: none !important;
+  will-change: transform;
+  z-index: 1100;
+}
+#playerBox.mini-mode.floating-pip:not(.bg-active) {
+  position: fixed !important;
+  width: 196px !important;
+  max-width: 54vw !important;
+  height: auto !important;
+  right: 12px;
+  bottom: 70px;
+  left: auto;
+  top: auto;
+  z-index: 1200 !important;
+  background: #000 !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  display: block !important;
+  touch-action: none;
+}
+#playerBox.mini-mode.floating-pip:not(.bg-active) .video-stage {
+  width: 100% !important;
+  height: 112px !important;
+  aspect-ratio: 16 / 9;
+  position: relative !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  background: #000 !important;
+}
+#playerBox.mini-mode.floating-pip:not(.bg-active) video#videoPlayer {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+#playerBox.mini-mode.floating-pip:not(.bg-active) .mini-player-bar,
+#playerBox.mini-mode.floating-pip:not(.bg-active) .player-details,
+#playerBox.mini-mode.floating-pip:not(.bg-active) .mini-bg-badge {
+  display: none !important;
+}
+.pip-overlay-ctrl {
+  display: none;
+  position: absolute;
+  top: 6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.58);
+  color: #fff;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
+  cursor: pointer;
+  padding: 0;
+}
+.pip-overlay-ctrl.pip-play-btn { left: 6px; }
+.pip-overlay-ctrl.pip-close-btn { right: 6px; }
+#playerBox.mini-mode.floating-pip:not(.bg-active) .pip-overlay-ctrl {
+  display: flex !important;
+}
+#ptrIndicator {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -60px);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2500;
+  pointer-events: none;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  opacity: 0;
+}
+#ptrIndicator svg {
+  width: 22px;
+  height: 22px;
+  color: #e50914;
+}
+#ptrIndicator.spinning svg {
+  animation: romPtrSpin 0.75s linear infinite;
+}
+@keyframes romPtrSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+</style>
 </head>
 <body>
 
@@ -1609,6 +1710,7 @@
 
     /* Floating Mini Player Scroll Logic */
     function handleMiniPlayerScroll() {
+      if (window.__manualMini) return;
       const box = document.getElementById("playerBox");
       const spacer = document.getElementById("playerSpacer");
       if (!currentVideoId || box.style.display === "none") return;
@@ -1630,7 +1732,17 @@
     function undockMiniPlayer() {
       const box = document.getElementById("playerBox");
       const spacer = document.getElementById("playerSpacer");
-      box.classList.remove("mini-mode", "bg-active");
+      window.__manualMini = false;
+      box.classList.remove("mini-mode", "bg-active", "floating-pip", "dragging-down");
+      box.style.left = "";
+      box.style.top = "";
+      box.style.right = "";
+      box.style.bottom = "";
+      box.style.transform = "";
+      box.style.transition = "";
+      box.style.borderRadius = "";
+      const pd = box.querySelector(".player-details");
+      if (pd) pd.style.opacity = "";
       spacer.style.display = "none";
       spacer.style.height = "0px";
       vPlayer.controls = true;
@@ -3760,6 +3872,298 @@
       document.getElementById("playerBox").style.display = "none";
     }
   </script>
+
+<script>
+/* ROMTUBE_PIP_PTR_JS */
+(function () {
+  if (window.__romPipPtrInit) return;
+  window.__romPipPtrInit = true;
+  window.__manualMini = false;
+  window.__pipJustDraggedAt = 0;
+
+  const box = document.getElementById("playerBox");
+  const stage = document.getElementById("videoStage");
+  const spacer = document.getElementById("playerSpacer");
+  const vid = document.getElementById("videoPlayer");
+  const aud = document.getElementById("audioPlayer");
+  if (!box || !stage || !vid) return;
+
+  // Create overlay Play/Pause & Close buttons on floating video
+  const playBtn = document.createElement("button");
+  playBtn.className = "pip-overlay-ctrl pip-play-btn";
+  playBtn.title = "Play / Pause";
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "pip-overlay-ctrl pip-close-btn";
+  closeBtn.title = "Close";
+  closeBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+  stage.appendChild(playBtn);
+  stage.appendChild(closeBtn);
+
+  function syncPipIcon() {
+    const isPaused = (typeof audioOnly !== "undefined" && audioOnly)
+      ? (aud ? aud.paused : true)
+      : vid.paused;
+    playBtn.innerHTML = isPaused
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
+  }
+
+  ["play", "playing", "pause", "ended"].forEach((ev) => {
+    vid.addEventListener(ev, syncPipIcon);
+    if (aud) aud.addEventListener(ev, syncPipIcon);
+  });
+
+  playBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (typeof toggleMiniPlayPause === "function") toggleMiniPlayPause();
+    setTimeout(syncPipIcon, 80);
+  });
+
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (typeof closePlayer === "function") closePlayer();
+  });
+
+  // Prevent tap-expand right after dragging floating PiP
+  if (typeof window.handleStageClick === "function") {
+    const origStageClick = window.handleStageClick;
+    window.handleStageClick = function () {
+      if (Date.now() - window.__pipJustDraggedAt < 350) return;
+      return origStageClick.apply(this, arguments);
+    };
+  }
+
+  // Ensure closePlayer & playVideo reset floating PiP cleanly
+  if (typeof window.closePlayer === "function") {
+    const origClose = window.closePlayer;
+    window.closePlayer = function () {
+      if (typeof undockMiniPlayer === "function") undockMiniPlayer();
+      return origClose.apply(this, arguments);
+    };
+  }
+  if (typeof window.playVideo === "function") {
+    const origPlay = window.playVideo;
+    window.playVideo = function () {
+      if (window.__manualMini && typeof undockMiniPlayer === "function") {
+        undockMiniPlayer();
+      }
+      return origPlay.apply(this, arguments);
+    };
+  }
+
+  function minimizeToFloatingPip() {
+    window.__manualMini = true;
+    const pd = box.querySelector(".player-details");
+    if (pd) pd.style.opacity = "";
+    box.classList.remove("dragging-down");
+    box.style.transform = "";
+    box.style.transition = "";
+    box.style.borderRadius = "";
+    box.style.left = "";
+    box.style.top = "";
+    box.style.right = "12px";
+    box.style.bottom = "70px";
+    if (spacer) {
+      spacer.style.display = "none";
+      spacer.style.height = "0px";
+    }
+    box.classList.add("mini-mode", "floating-pip");
+    box.classList.toggle("bg-active", typeof audioOnly !== "undefined" && audioOnly);
+    vid.controls = false;
+    if (typeof isMiniPlayer !== "undefined") isMiniPlayer = true;
+    if (typeof updateMiniPlayPauseIcon === "function") updateMiniPlayPauseIcon();
+    syncPipIcon();
+  }
+  window.minimizeToFloatingPip = minimizeToFloatingPip;
+
+  // --- 1. Swipe-down on expanded video to minimize ---
+  let downStartX = 0, downStartY = 0, downActive = false, downMoved = 0;
+
+  stage.addEventListener("touchstart", (e) => {
+    if (box.classList.contains("mini-mode") || !e.touches || e.touches.length !== 1) return;
+    const rect = stage.getBoundingClientRect();
+    const ty = e.touches[0].clientY;
+    // Leave bottom 44px free for native seek bar & controls
+    if (ty > rect.bottom - 44) return;
+    downStartX = e.touches[0].clientX;
+    downStartY = ty;
+    downActive = true;
+    downMoved = 0;
+  }, { passive: true });
+
+  stage.addEventListener("touchmove", (e) => {
+    if (!downActive || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - downStartX;
+    const dy = e.touches[0].clientY - downStartY;
+    if (dy > 14 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      e.preventDefault();
+      downMoved = dy;
+      const p = Math.min(1, dy / 220);
+      box.classList.add("dragging-down");
+      box.style.transform = `translate3d(${(p * 72).toFixed(1)}px, ${(dy * 0.72).toFixed(1)}px, 0) scale(${(1 - p * 0.42).toFixed(3)})`;
+      box.style.borderRadius = `${(p * 14).toFixed(1)}px`;
+      const pd = box.querySelector(".player-details");
+      if (pd) pd.style.opacity = String(Math.max(0, 1 - p * 1.6));
+    } else if (dy < -10) {
+      downActive = false;
+    }
+  }, { passive: false });
+
+  function finishSwipeDown() {
+    if (!downActive) return;
+    downActive = false;
+    if (downMoved > 80) {
+      minimizeToFloatingPip();
+    } else if (downMoved > 0) {
+      box.classList.remove("dragging-down");
+      box.style.transition = "transform 0.2s ease";
+      box.style.transform = "";
+      box.style.borderRadius = "";
+      const pd = box.querySelector(".player-details");
+      if (pd) pd.style.opacity = "";
+      setTimeout(() => { box.style.transition = ""; }, 220);
+    }
+    downMoved = 0;
+  }
+  stage.addEventListener("touchend", finishSwipeDown);
+  stage.addEventListener("touchcancel", finishSwipeDown);
+
+  // --- 2. Drag floating PiP mini-player to any corner ---
+  let pipDrag = false, pipDragging = false, pipStartX = 0, pipStartY = 0, pipOrigL = 0, pipOrigT = 0;
+
+  box.addEventListener("touchstart", (e) => {
+    if (!box.classList.contains("floating-pip") || box.classList.contains("bg-active")) return;
+    if (e.target.closest(".pip-overlay-ctrl")) return;
+    if (!e.touches || e.touches.length !== 1) return;
+    const rect = box.getBoundingClientRect();
+    pipDrag = true;
+    pipDragging = false;
+    pipStartX = e.touches[0].clientX;
+    pipStartY = e.touches[0].clientY;
+    pipOrigL = rect.left;
+    pipOrigT = rect.top;
+  }, { passive: true });
+
+  box.addEventListener("touchmove", (e) => {
+    if (!pipDrag || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - pipStartX;
+    const dy = e.touches[0].clientY - pipStartY;
+    if (!pipDragging && Math.hypot(dx, dy) > 8) {
+      pipDragging = true;
+      box.style.transition = "none";
+      box.style.right = "auto";
+      box.style.bottom = "auto";
+    }
+    if (pipDragging) {
+      e.preventDefault();
+      const maxL = window.innerWidth - box.offsetWidth - 8;
+      const maxT = window.innerHeight - box.offsetHeight - 66;
+      const nextL = Math.max(8, Math.min(maxL, pipOrigL + dx));
+      const nextT = Math.max(58, Math.min(maxT, pipOrigT + dy));
+      box.style.left = `${nextL}px`;
+      box.style.top = `${nextT}px`;
+    }
+  }, { passive: false });
+
+  function finishPipDrag() {
+    if (!pipDrag) return;
+    pipDrag = false;
+    if (pipDragging) {
+      pipDragging = false;
+      window.__pipJustDraggedAt = Date.now();
+      const rect = box.getBoundingClientRect();
+      const snapLeft = (rect.left + rect.width / 2) < (window.innerWidth / 2)
+        ? 12
+        : (window.innerWidth - rect.width - 12);
+      box.style.transition = "left 0.2s ease, top 0.2s ease";
+      box.style.left = `${Math.max(8, snapLeft)}px`;
+      setTimeout(() => { box.style.transition = ""; }, 220);
+    }
+  }
+  box.addEventListener("touchend", finishPipDrag);
+  box.addEventListener("touchcancel", finishPipDrag);
+
+  // --- 3. Pull-to-Refresh without touching the currently playing video ---
+  const ptr = document.createElement("div");
+  ptr.id = "ptrIndicator";
+  ptr.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 9 15 9"></polyline></svg>';
+  document.body.appendChild(ptr);
+
+  let ptrStartX = 0, ptrStartY = 0, ptrEligible = false, ptrPulling = false, ptrPull = 0, ptrBusy = false;
+
+  document.addEventListener("touchstart", (e) => {
+    if (ptrBusy || window.scrollY > 2 || !e.touches || e.touches.length !== 1) return;
+    const sv = document.getElementById("shortsViewer");
+    if (sv && sv.style.display === "block") return;
+    if (e.target.closest("#playerBox") || e.target.closest(".tabs") || e.target.closest(".modal-card")) return;
+    ptrStartX = e.touches[0].clientX;
+    ptrStartY = e.touches[0].clientY;
+    ptrEligible = true;
+    ptrPulling = false;
+    ptrPull = 0;
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!ptrEligible || ptrBusy || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - ptrStartX;
+    const dy = e.touches[0].clientY - ptrStartY;
+    if (dy > 12 && Math.abs(dy) > Math.abs(dx) * 1.25 && window.scrollY <= 2) {
+      e.preventDefault();
+      ptrPulling = true;
+      ptrPull = Math.min(105, dy * 0.48);
+      ptr.style.transition = "none";
+      ptr.style.opacity = String(Math.min(1, ptrPull / 45));
+      ptr.style.transform = `translate(-50%, ${(-52 + ptrPull).toFixed(1)}px)`;
+      const svg = ptr.querySelector("svg");
+      if (svg) svg.style.transform = `rotate(${(ptrPull * 3.4).toFixed(0)}deg)`;
+    } else if (dy < -8) {
+      ptrEligible = false;
+    }
+  }, { passive: false });
+
+  async function finishPtr() {
+    if (!ptrEligible) return;
+    ptrEligible = false;
+    if (!ptrPulling) return;
+    ptrPulling = false;
+
+    if (ptrPull >= 60 && !ptrBusy) {
+      ptrBusy = true;
+      ptr.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+      ptr.style.opacity = "1";
+      ptr.style.transform = "translate(-50%, 18px)";
+      const svg = ptr.querySelector("svg");
+      if (svg) svg.style.transform = "";
+      ptr.classList.add("spinning");
+
+      const startedAt = Date.now();
+      try {
+        if (typeof loadFeed === "function") {
+          const ep = (typeof currentEndpoint !== "undefined" && currentEndpoint) ? currentEndpoint : "/api/home";
+          const ss = (typeof currentShowShorts !== "undefined") ? currentShowShorts : true;
+          await loadFeed(ep, ss, true);
+        }
+      } catch (_) {}
+
+      const remain = Math.max(0, 450 - (Date.now() - startedAt));
+      setTimeout(() => {
+        ptr.classList.remove("spinning");
+        ptr.style.opacity = "0";
+        ptr.style.transform = "translate(-50%, -60px)";
+        ptrBusy = false;
+      }, remain);
+    } else {
+      ptr.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+      ptr.style.opacity = "0";
+      ptr.style.transform = "translate(-50%, -60px)";
+    }
+    ptrPull = 0;
+  }
+  document.addEventListener("touchend", finishPtr);
+  document.addEventListener("touchcancel", finishPtr);
+})();
+</script>
+
 </body>
 </html>
 
