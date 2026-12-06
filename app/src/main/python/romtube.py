@@ -501,9 +501,9 @@ def extract_media(video_id: str, force_refresh: bool = False):
     url = f"https://www.youtube.com/watch?v={video_id}"
     ydl_opts = {
         "quiet": True,
+        "no_warnings": True,
         "noplaylist": True,
-        "js_runtimes": {"node": {}},
-        "remote_components": ["ejs:github"],
+        "extractor_args": {"youtube": {"player_client": ["android", "web", "web_safari"]}},
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -653,6 +653,7 @@ def extract_media(video_id: str, force_refresh: bool = False):
             "duration": info.get("duration_string") or "",
             "thumbnail": info.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
             "video_url": combined_url or (video_qualities[0]["url"] if video_qualities else None),
+            "video_has_audio": bool(combined_url),
             "video_ext": combined_ext,
             "audio_url": default_audio_url,
             "audio_ext": default_audio_ext,
@@ -752,6 +753,7 @@ def get_streams(video_id: str):
             "duration": media["duration"],
             "thumbnail": media["thumbnail"],
             "video_url": media["video_url"],
+            "video_has_audio": media.get("video_has_audio", False),
             "audio_url": media["audio_url"],
             "video_qualities": media["video_qualities"],
             "audio_tracks": media["audio_tracks"],

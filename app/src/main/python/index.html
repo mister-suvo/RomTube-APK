@@ -2877,7 +2877,7 @@
     function closeShortsViewer() {
       const viewer = document.getElementById("shortsViewer");
       const container = document.getElementById("shortsSlidesContainer");
-      container.querySelectorAll("video").forEach((vid) => {
+      container.querySelectorAll("video, audio").forEach((vid) => {
         vid.pause();
         vid.removeAttribute("src");
         vid.load();
@@ -2999,7 +2999,13 @@
           const activeSlide = container.children[activeShortIndex];
           if (activeSlide) {
             const vid = activeSlide.querySelector("video");
-            if (vid) vid.muted = shortMuted;
+            const aud = activeSlide.querySelector("audio");
+            if (aud) {
+              aud.muted = shortMuted;
+              if (vid) vid.muted = true;
+            } else if (vid) {
+              vid.muted = shortMuted;
+            }
             updateShortMuteIcon(activeSlide.querySelector(".short-mute-btn"));
           }
         };
@@ -3027,6 +3033,8 @@
           seekThumb.style.left = `${pct}%`;
           seekTimeTag.textContent = `${formatShortSec(targetSec)} / ${formatShortSec(vid.duration)}`;
           vid.currentTime = targetSec;
+          const aud = slide.querySelector("audio");
+          if (aud) { try { aud.currentTime = targetSec; } catch (e) {} }
         };
 
         seekArea.addEventListener("click", (e) => e.stopPropagation());
@@ -3099,6 +3107,8 @@
             if (isFinite(vid.duration) && vid.duration > 0) {
               const delta = isLeft ? -5 : 5;
               vid.currentTime = Math.max(0, Math.min(vid.duration, vid.currentTime + delta));
+              const aud = slide.querySelector("audio");
+              if (aud) { try { aud.currentTime = vid.currentTime; } catch (e) {} }
               const jumpEl = slide.querySelector(isLeft ? ".short-jump-badge.left" : ".short-jump-badge.right");
               jumpEl.style.display = "block";
               setTimeout(() => { jumpEl.style.display = "none"; }, 550);
@@ -3109,11 +3119,17 @@
           lastTapAt = now;
           tapTimer = setTimeout(() => {
             tapTimer = null;
+            const aud = slide.querySelector("audio");
             if (vid.paused) {
               vid.play().catch(() => {});
+              if (aud) {
+                try { aud.currentTime = vid.currentTime; } catch (e) {}
+                aud.play().catch(() => {});
+              }
               pauseBadge.style.display = "none";
             } else {
               vid.pause();
+              if (aud) aud.pause();
               pauseBadge.style.display = "grid";
             }
           }, 240);
@@ -3151,13 +3167,12 @@
       const container = document.getElementById("shortsSlidesContainer");
       Array.from(container.children).forEach((el, i) => {
         if (i !== index) {
-          const oldVid = el.querySelector("video");
-          if (oldVid) {
-            oldVid.pause();
-            oldVid.removeAttribute("src");
-            oldVid.load();
-            oldVid.remove();
-          }
+          el.querySelectorAll("video, audio").forEach((m) => {
+            m.pause();
+            m.removeAttribute("src");
+            m.load();
+            m.remove();
+          });
           const oldPoster = el.querySelector(".short-slide-poster");
           if (oldPoster) oldPoster.style.display = "block";
           const pb = el.querySelector(".short-pause-badge");
@@ -3202,12 +3217,27 @@
           thumbnail: item.thumbnail,
         });
 
-        let playUrl = streamData.video_url;
-        if (!playUrl && streamData.video_qualities && streamData.video_qualities.length) {
+        let playUrl = null;
+        let hasAudio = false;
+        if (streamData.video_qualities && streamData.video_qualities.length) {
           const withAudio = streamData.video_qualities.find((q) => q.has_audio);
-          playUrl = (withAudio || streamData.video_qualities[0]).url;
+          if (withAudio) {
+            playUrl = withAudio.url;
+            hasAudio = true;
+          }
+        }
+        if (!playUrl && streamData.video_url) {
+          playUrl = streamData.video_url;
+          hasAudio = Boolean(streamData.video_has_audio);
+        }
+        if (!playUrl && streamData.video_qualities && streamData.video_qualities.length) {
+          playUrl = streamData.video_qualities[0].url;
+          hasAudio = Boolean(streamData.video_qualities[0].has_audio);
         }
         if (!playUrl) return;
+
+        const audioUrl = streamData.audio_url || (streamData.audio_tracks && streamData.audio_tracks[0] ? streamData.audio_tracks[0].url : null);
+        const needSeparateAudio = !hasAudio && Boolean(audioUrl);
 
         let vid = slide.querySelector("video");
         if (!vid) {
@@ -3218,19 +3248,73 @@
           slide.insertBefore(vid, slide.querySelector(".short-slide-gradient"));
         }
 
-        vid.muted = shortMuted;
+        let aud = slide.querySelector("audio");
+        if (needSeparateAudio) {
+          if (!aud) {
+            aud = document.createElement("audio");
+            aud.playsInline = true;
+            aud.loop = true;
+            aud.preload = "auto";
+            aud.style.display = "none";
+            slide.appendChild(aud);
+          }
+          aud.dataset.fallback = "";
+          aud.onerror = () => {
+            if (!aud.dataset.fallback) {
+              aud.dataset.fallback = "1";
+              aud.src = `/api/audio_stream/${item.id}`;
+              if (!vid.paused) aud.play().catch(() => {});
+            }
+          };
+          aud.muted = shortMuted;
+          aud.volume = currentVolume;
+          aud.src = audioUrl;
+          vid.muted = true;
+        } else {
+          if (aud) {
+            aud.pause();
+            aud.removeAttribute("src");
+            aud.load();
+            aud.remove();
+            aud = null;
+          }
+          vid.muted = shortMuted;
+        }
+
         vid.volume = currentVolume;
         vid.src = playUrl;
 
         vid.onloadeddata = () => {
           if (poster) poster.style.display = "none";
         };
+        vid.onplay = () => {
+          if (aud) {
+            try { aud.currentTime = vid.currentTime; } catch (e) {}
+            aud.play().catch(() => {});
+          }
+        };
         vid.onplaying = () => {
           if (spinner) spinner.style.display = "none";
           if (poster) poster.style.display = "none";
+          if (aud) {
+            if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.35) {
+              try { aud.currentTime = vid.currentTime; } catch (e) {}
+            }
+            if (aud.paused) aud.play().catch(() => {});
+          }
+        };
+        vid.onpause = () => {
+          if (aud) aud.pause();
         };
         vid.onwaiting = () => {
           if (spinner) spinner.style.display = "block";
+          if (aud) aud.pause();
+        };
+        vid.onseeked = () => {
+          if (aud) {
+            try { aud.currentTime = vid.currentTime; } catch (e) {}
+            if (!vid.paused && aud.paused) aud.play().catch(() => {});
+          }
         };
         vid.ontimeupdate = () => {
           if (!slide._isScrubbing && isFinite(vid.duration) && vid.duration > 0) {
@@ -3238,14 +3322,25 @@
             if (seekFill) seekFill.style.width = `${pct}%`;
             if (seekThumb) seekThumb.style.left = `${pct}%`;
           }
+          if (aud && !vid.paused) {
+            if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.4) {
+              try { aud.currentTime = vid.currentTime; } catch (e) {}
+            }
+            if (aud.paused) aud.play().catch(() => {});
+          }
         };
 
         vid.play().catch(() => {
-          shortMuted = true;
-          vid.muted = true;
-          updateShortMuteIcon(slide.querySelector(".short-mute-btn"));
-          vid.play().catch(() => {});
+          if (!needSeparateAudio) {
+            shortMuted = true;
+            vid.muted = true;
+            updateShortMuteIcon(slide.querySelector(".short-mute-btn"));
+            vid.play().catch(() => {});
+          }
         });
+        if (aud) {
+          aud.play().catch(() => {});
+        }
       } catch (e) {
         if (spinner) spinner.style.display = "none";
       }
